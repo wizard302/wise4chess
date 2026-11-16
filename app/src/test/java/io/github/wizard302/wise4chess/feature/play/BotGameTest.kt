@@ -90,6 +90,34 @@ class BotGameTest {
     }
 
     @Test
+    fun withAClockTheComputerStillThinksNoLongerThanWithoutOne() {
+        val transport = ScriptedEngine()
+        val viewModel = GameViewModel(
+            GameSetup(bot = BotSetup(Side.WHITE, 1500), timeControl = TimeControl(10, 5)),
+            launchEngine = { UciEngine(transport) },
+        )
+        viewModel.play("e4")
+        viewModel.awaitMoves(2)
+        // The clocks start after both first moves, so the engine sees them untouched.
+        assertEquals(
+            "go movetime 700 wtime 600000 btime 600000 winc 5000 binc 5000",
+            transport.received.single { it.startsWith("go") },
+        )
+    }
+
+    @Test
+    fun theComputerHurriesWhenItsClockRunsLow() {
+        assertEquals(700L, botMoveMillis(remainingMillis = 600_000, incrementMillis = 0))
+        assertEquals(700L, botMoveMillis(remainingMillis = 14_000, incrementMillis = 0))
+        assertEquals(500L, botMoveMillis(remainingMillis = 10_000, incrementMillis = 0))
+        assertEquals(50L, botMoveMillis(remainingMillis = 1_000, incrementMillis = 0))
+        // An increment keeps the pace up, but it cannot be spent before it is earned.
+        assertEquals(700L, botMoveMillis(remainingMillis = 2_000, incrementMillis = 3_000))
+        assertEquals(110L, botMoveMillis(remainingMillis = 200, incrementMillis = 2_000))
+        assertEquals(1L, botMoveMillis(remainingMillis = -50, incrementMillis = 0))
+    }
+
+    @Test
     fun hintShowsTheEnginesTopMovesAtFullStrengthAndClearsOnTheNextMove() {
         val transport = ScriptedEngine()
         val viewModel = botGame(Side.WHITE, elo = 1400, transport = transport)

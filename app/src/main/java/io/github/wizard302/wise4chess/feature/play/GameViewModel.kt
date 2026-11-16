@@ -299,15 +299,23 @@ class GameViewModel(
                 val running = engine()
                 running.setStrength(setup.bot?.elo)
                 val control = setup.timeControl
+                // The clock alone would make the engine pace itself as in a tournament game:
+                // 18 s a move in 10+0. Like Lichess, cap the move and pass the clock as well.
+                val moveMillis = if (control != null) {
+                    botMoveMillis(remaining(node.position.sideToMove), control.incrementMillis)
+                } else {
+                    BOT_MOVE_MILLIS
+                }
                 val limits = if (control != null) {
                     SearchLimits(
+                        moveTimeMillis = moveMillis,
                         whiteTimeMillis = remaining(Side.WHITE),
                         blackTimeMillis = remaining(Side.BLACK),
                         whiteIncrementMillis = control.incrementMillis,
                         blackIncrementMillis = control.incrementMillis,
                     )
                 } else {
-                    SearchLimits(moveTimeMillis = UNTIMED_MOVE_MILLIS)
+                    SearchLimits(moveTimeMillis = moveMillis)
                 }
                 var best: Move? = null
                 val position = EnginePosition(game.startPosition, node.pathFromRoot().map { it.move!! })
@@ -315,8 +323,10 @@ class GameViewModel(
                     if (update is SearchUpdate.BestMove) best = update.move
                 }
                 // An instant reply looks like a glitch; give the eye a moment.
+                // Short of time, the pause shrinks with the move: it runs on the bot's clock.
                 val elapsed = (System.nanoTime() - started) / 1_000_000
-                if (elapsed < MIN_REPLY_MILLIS) delay(MIN_REPLY_MILLIS - elapsed)
+                val pause = minOf(MIN_REPLY_MILLIS, moveMillis)
+                if (elapsed < pause) delay(pause - elapsed)
                 thinking = null
                 val move = best
                 if (node === live && move != null) play(move) else publish()
@@ -688,12 +698,25 @@ class GameViewModel(
     }
 
     private companion object {
-        /** Thinking time per move when the game has no clock. */
-        const val UNTIMED_MOVE_MILLIS = 700L
         const val MIN_REPLY_MILLIS = 450L
 
         /** How long the engine looks at a position for a hint or the evaluation bar. */
         const val ANALYSIS_MILLIS = 1500L
         const val HINT_LINES = 3
     }
+}
+
+/** The most the computer thinks about a move, with or without a clock. */
+internal const val BOT_MOVE_MILLIS = 700L
+
+/**
+ * How long the computer may think with [remainingMillis] on its clock: the usual time, less
+ * once the clock runs low. Counted here because not every engine heeds the clock when it is
+ * also given a time per move (CuckooChess does not).
+ */
+internal fun botMoveMillis(remainingMillis: Long, incrementMillis: Long): Long {
+    val left = remainingMillis.coerceAtLeast(0)
+    // The increment arrives only after the move, so it cannot be spent beyond what is left.
+    val affordable = left / 20 + minOf(incrementMillis, left) / 2
+    return minOf(BOT_MOVE_MILLIS, affordable).coerceAtLeast(1)
 }
