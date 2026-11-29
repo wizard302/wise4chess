@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.TextButton
+import io.github.wizard302.wise4chess.ui.LocalNetworkAccess
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -191,13 +193,15 @@ fun BotGameSetupSheet(onDismiss: () -> Unit, onStart: (GameSetup) -> Unit, start
     var elo by rememberSaveable { mutableIntStateOf(BotEngine.STOCKFISH.defaultElo) }
     val engine = BotEngine.entries[engineIndex]
     var timeIndex by rememberSaveable { mutableIntStateOf(-1) }
+    val networks = LocalNetworkAccess.current
+    val missingNetwork = engine == BotEngine.MAIA && !networks.maiaInstalled
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
             Text(stringResource(R.string.play_computer), style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(16.dp))
             Text(stringResource(R.string.bot_engine), style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BotEngine.entries.forEachIndexed { index, candidate ->
                     FilterChip(
                         selected = engineIndex == index,
@@ -208,6 +212,16 @@ fun BotGameSetupSheet(onDismiss: () -> Unit, onStart: (GameSetup) -> Unit, start
                         },
                         label = { Text(candidate.displayName) },
                     )
+                }
+            }
+            if (engine == BotEngine.MAIA) {
+                Text(
+                    stringResource(if (missingNetwork) R.string.bot_maia_missing else R.string.bot_maia_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (missingNetwork) {
+                    TextButton(onClick = networks.openDownloads) { Text(stringResource(R.string.downloads_get_maia)) }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -222,7 +236,7 @@ fun BotGameSetupSheet(onDismiss: () -> Unit, onStart: (GameSetup) -> Unit, start
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.bot_strength), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                 Text(
-                    if (elo >= engine.maxElo) stringResource(R.string.bot_strength_max) else stringResource(R.string.bot_strength_elo, elo),
+                    if (engine.limitFor(elo) == null) stringResource(R.string.bot_strength_max) else stringResource(R.string.bot_strength_elo, elo),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -255,11 +269,12 @@ fun BotGameSetupSheet(onDismiss: () -> Unit, onStart: (GameSetup) -> Unit, start
                         GameSetup(
                             startFen = startFen,
                             timeControl = TimeControl.PRESETS.getOrNull(timeIndex),
-                            bot = BotSetup(humanSide, elo.takeIf { it < engine.maxElo }, engine),
+                            bot = BotSetup(humanSide, engine.limitFor(elo), engine),
                         ),
                     )
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
+                enabled = !missingNetwork,
             ) {
                 Text(stringResource(R.string.start_game), style = MaterialTheme.typography.titleMedium)
             }

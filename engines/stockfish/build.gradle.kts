@@ -56,7 +56,11 @@ abstract class BuildStockfishTask @Inject constructor(
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val patches: ConfigurableFileCollection
 
-    /** The network the engine expects; embedded into the binary. */
+    /**
+     * The network the engine expects, embedded into the binary. Without one the engine is
+     * built to load its network at run time (UCI option EvalFile).
+     */
+    @get:Optional
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val network: RegularFileProperty
@@ -112,21 +116,25 @@ abstract class BuildStockfishTask @Inject constructor(
                     commandLine("git", "apply", patch.absolutePath)
                 }
             }
-            // The engine must have been built for the network we ship, or it would quietly
-            // fetch and embed the full-size default one.
-            val networkName = network.get().asFile.name
-            check(File(work, "src/evaluate.h").readText().contains(networkName)) {
-                "The Stockfish sources do not expect $networkName: a patch is missing or did not apply"
+            val make = mutableListOf("make", "-j$jobs")
+            if (network.isPresent) {
+                // The engine must have been built for the network we ship, or it would quietly
+                // fetch and embed the full-size default one.
+                val networkName = network.get().asFile.name
+                check(File(work, "src/evaluate.h").readText().contains(networkName)) {
+                    "The Stockfish sources do not expect $networkName: a patch is missing or did not apply"
+                }
+                // With the network already in place the Makefile verifies it instead of downloading.
+                network.get().asFile.copyTo(File(work, "src/$networkName"), overwrite = true)
+                make += "build"
+            } else {
+                // "all" skips the step that downloads the default network.
+                make += listOf("all", "EXTRACXXFLAGS=-DNNUE_EMBEDDING_OFF")
             }
-            // With the network already in place the Makefile verifies it instead of downloading.
-            network.get().asFile.copyTo(File(work, "src/$networkName"), overwrite = true)
             execOperations.exec {
                 workingDir = File(work, "src")
                 environment("PATH", path)
-                commandLine(
-                    "make", "-j$jobs", "build",
-                    "ARCH=${target.arch}", "COMP=ndk", "COMPCXX=${target.compiler}",
-                )
+                commandLine(make + listOf("ARCH=${target.arch}", "COMP=ndk", "COMPCXX=${target.compiler}"))
             }
             val output = outputDirectory.get().dir(target.abi).file(libraryName.get()).asFile
             output.parentFile.mkdirs()
@@ -154,8 +162,22 @@ val buildStockfishLite = tasks.register<BuildStockfishTask>("buildStockfishLite"
     outputDirectory.set(layout.buildDirectory.dir("stockfish/lite/jniLibs"))
 }
 
+// Plain Stockfish 19 for its full network, which is downloaded in the app and passed with
+// "setoption name EvalFile".
+val buildStockfishFull = tasks.register<BuildStockfishTask>("buildStockfishFull") {
+    sourceRoot.set(stockfishSource)
+    sources.from(fileTree(stockfishSource) { include("src/**", "scripts/**") })
+    targets.set(engineTargets)
+    libraryName.set("libstockfish.so")
+    ndkVersion.set(android.ndkVersion)
+    ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)
+    workDirectory.set(layout.buildDirectory.dir("stockfish/full/work"))
+    outputDirectory.set(layout.buildDirectory.dir("stockfish/full/jniLibs"))
+}
+
 androidComponents {
     onVariants { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildStockfishLite, BuildStockfishTask::outputDirectory)
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildStockfishFull, BuildStockfishTask::outputDirectory)
     }
 }

@@ -23,6 +23,8 @@ import io.github.wizard302.wise4chess.data.SavedAnalysisStore
 import io.github.wizard302.wise4chess.feature.play.ScriptedEngine
 import io.github.wizard302.wise4chess.settings.AppSettings
 import io.github.wizard302.wise4chess.settings.LocalAppSettings
+import io.github.wizard302.wise4chess.ui.LocalNetworkAccess
+import io.github.wizard302.wise4chess.ui.NetworkAccess
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
@@ -140,6 +142,36 @@ class AnalysisScreenTest {
         assertTrue(vm.state.value.outcome != null)
         assertEquals(top, boardTop())
     }
+
+    @Test
+    fun maiaShowsTheMovesAHumanWouldChoose() {
+        val network = File("../engines/maia/src/test/resources/maia/tiny-mean.pt")
+        val vm = AnalysisViewModel(openings = { names }, restored = SavedAnalysis.of(annotated, annotated.mainLine()[3]), maiaFile = { network })
+        compose.setContent {
+            Wise4ChessTheme {
+                CompositionLocalProvider(
+                    LocalAppSettings provides AppSettings(analysisEngine = false, maiaElo = 1100),
+                    LocalNetworkAccess provides NetworkAccess(maiaInstalled = true),
+                ) {
+                    AnalysisScreen(viewModel = vm, onSettingsChange = {}, onClose = {}, onEditPosition = {}, onPlay = {})
+                }
+            }
+        }
+        await { vm.state.value.human != null }
+        val human = vm.state.value.human!!
+        assertEquals(1100, human.elo)
+        assertEquals(3, human.moves.size)
+        assertTrue(human.moves.zipWithNext().all { (a, b) -> a.probability >= b.probability })
+        compose.onNodeWithText("Maia 1100").assertExists()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/analysis_maia.png")
+
+        // A tap on the line plays the likeliest move.
+        val before = vm.state.value.current
+        compose.onNodeWithText("Maia 1100").performClick()
+        assertEquals(human.moves.first().move, vm.state.value.current.move)
+        assertTrue(vm.state.value.current.parent === before)
+    }
+
 
     @Test
     @Config(qualifiers = "ru-w412dp-h915dp-420dpi")

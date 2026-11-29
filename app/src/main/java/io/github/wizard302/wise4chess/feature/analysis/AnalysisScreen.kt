@@ -45,6 +45,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -95,7 +96,11 @@ import io.github.wizard302.wise4chess.feature.play.ControlButton
 import io.github.wizard302.wise4chess.feature.play.GameSetup
 import io.github.wizard302.wise4chess.feature.play.LocalGameSetupSheet
 import io.github.wizard302.wise4chess.feature.play.formatScore
+import io.github.wizard302.wise4chess.engines.maia.Maia
 import io.github.wizard302.wise4chess.settings.AppSettings
+import io.github.wizard302.wise4chess.ui.LocalNetworkAccess
+import kotlin.math.roundToInt
+import androidx.compose.runtime.mutableIntStateOf
 import io.github.wizard302.wise4chess.settings.LocalAppSettings
 import io.github.wizard302.wise4chess.ui.engineArrows
 import java.io.IOException
@@ -139,6 +144,10 @@ fun AnalysisScreen(
     LaunchedEffect(settings.analysisEngine) { viewModel.setEngineEnabled(settings.analysisEngine) }
     LaunchedEffect(settings.analysisLines) { viewModel.setLineCount(settings.analysisLines) }
     LaunchedEffect(settings.reviewSpeed) { viewModel.setReviewSpeed(settings.reviewSpeed.millisPerPosition) }
+    val networks = LocalNetworkAccess.current
+    LaunchedEffect(settings.analysisMaia, settings.maiaElo, settings.maiaModel, networks.maiaInstalled) {
+        viewModel.setHumanMoves(settings.analysisMaia && networks.maiaInstalled, settings.maiaElo)
+    }
     // Asked for when the board was opened to review a game; does nothing once the review exists.
     LaunchedEffect(Unit) { if (reviewOnOpen) viewModel.startReview() }
 
@@ -280,6 +289,7 @@ fun AnalysisScreen(
                     onLineCount = { sheet = Sheet.LINES },
                     onGoDeeper = viewModel::continueAnalysis,
                     onPlayLine = viewModel::playLine,
+                    onPlayHuman = viewModel::playHumanMove,
                 )
             }
             val arrows = remember(state.lines) { engineArrows(state.lines.map { it.move }) }
@@ -420,9 +430,14 @@ fun AnalysisScreen(
             onDeleteContinuation = { delete(viewModel::deleteContinuation) },
         )
         Sheet.COUNTS -> state.review?.let { ClassCountsSheet(it, onDismiss = { sheet = null }) }
-        Sheet.LINES -> LineCountSheet(
-            count = settings.analysisLines,
-            onChange = { onSettingsChange(settings.copy(analysisLines = it)) },
+        Sheet.LINES -> EngineSheet(
+            settings = settings,
+            onChange = onSettingsChange,
+            maiaInstalled = networks.maiaInstalled,
+            onGetMaia = {
+                sheet = null
+                networks.openDownloads()
+            },
             onDismiss = { sheet = null },
         )
         Sheet.PLAY_COMPUTER -> BotGameSetupSheet(
@@ -470,6 +485,7 @@ private fun EnginePanel(
     onLineCount: () -> Unit,
     onGoDeeper: () -> Unit,
     onPlayLine: (Int) -> Unit,
+    onPlayHuman: () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
@@ -521,10 +537,9 @@ private fun EnginePanel(
             if (state.engineStatus == EngineStatus.FINISHED && outcome == null) {
                 TextButton(onClick = onGoDeeper) { Text(stringResource(R.string.analysis_go_deeper)) }
             }
-            if (state.engineOn) {
-                IconButton(onClick = onLineCount) {
-                    Icon(painterResource(UiR.drawable.ic_tune), stringResource(R.string.analysis_lines), tint = muted)
-                }
+            // Also Maia's settings, so it is there with the engine off too.
+            IconButton(onClick = onLineCount) {
+                Icon(painterResource(UiR.drawable.ic_tune), stringResource(R.string.analysis_engine_settings), tint = muted)
             }
             val switchLabel = stringResource(R.string.analysis_engine)
             Switch(
@@ -561,8 +576,39 @@ private fun EnginePanel(
                     )
                 }
             }
+            if (!state.humanShown) Spacer(Modifier.height(4.dp))
+        }
+        if (state.humanShown) {
+            HumanMovesRow(state.human, onPlayHuman)
             Spacer(Modifier.height(4.dp))
         }
+    }
+}
+
+/** What a human of the chosen rating would likely play; blank, but in place, while Maia thinks. */
+@Composable
+private fun HumanMovesRow(human: HumanMoves?, onPlay: () -> Unit) {
+    val elo = human?.elo
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (human != null) Modifier.clickable(onClick = onPlay) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (elo != null) stringResource(R.string.analysis_maia_label, elo) else "",
+            modifier = Modifier.widthIn(min = 48.dp).padding(end = 8.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            human?.moves?.joinToString("  ·  ") { "${it.san} ${(it.probability * 100).roundToInt()}%" } ?: "",
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -756,9 +802,16 @@ private fun SheetAction(label: Int, icon: Int, onClick: () -> Unit) {
     )
 }
 
+/** The engine's lines, and Maia's human move with its rating. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LineCountSheet(count: Int, onChange: (Int) -> Unit, onDismiss: () -> Unit) {
+private fun EngineSheet(
+    settings: AppSettings,
+    onChange: (AppSettings) -> Unit,
+    maiaInstalled: Boolean,
+    onGetMaia: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text(stringResource(R.string.analysis_lines), style = MaterialTheme.typography.titleLarge)
@@ -768,10 +821,46 @@ private fun LineCountSheet(count: Int, onChange: (Int) -> Unit, onDismiss: () ->
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
-            LineCountChips(count, onChange)
+            LineCountChips(settings.analysisLines) { onChange(settings.copy(analysisLines = it)) }
+            Spacer(Modifier.height(20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.analysis_maia), style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        stringResource(if (maiaInstalled) R.string.analysis_maia_description else R.string.analysis_maia_missing),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (maiaInstalled) {
+                    Spacer(Modifier.width(12.dp))
+                    val label = stringResource(R.string.analysis_maia)
+                    Switch(
+                        checked = settings.analysisMaia,
+                        onCheckedChange = { onChange(settings.copy(analysisMaia = it)) },
+                        modifier = Modifier.semantics { contentDescription = label },
+                    )
+                }
+            }
+            if (!maiaInstalled) {
+                TextButton(onClick = onGetMaia) { Text(stringResource(R.string.downloads_get_maia)) }
+            } else if (settings.analysisMaia) {
+                Spacer(Modifier.height(8.dp))
+                var elo by remember(settings.maiaElo) { mutableIntStateOf(settings.maiaElo) }
+                Text(stringResource(R.string.analysis_maia_rating, elo), style = MaterialTheme.typography.bodyLarge)
+                Slider(
+                    value = elo.toFloat(),
+                    onValueChange = { elo = (it / MAIA_ELO_STEP).roundToInt() * MAIA_ELO_STEP },
+                    onValueChangeFinished = { onChange(settings.copy(maiaElo = elo)) },
+                    valueRange = Maia.ELO_RANGE.first.toFloat()..Maia.ELO_RANGE.last.toFloat(),
+                    steps = (Maia.ELO_RANGE.last - Maia.ELO_RANGE.first) / MAIA_ELO_STEP - 1,
+                )
+            }
         }
     }
 }
+
+private const val MAIA_ELO_STEP = 100
 
 /** Chips for 1 to 5 engine lines; also used on the settings screen. */
 @Composable

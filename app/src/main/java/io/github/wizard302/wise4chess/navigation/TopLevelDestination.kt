@@ -41,6 +41,9 @@ data class AnalysisBoardRoute(val review: Boolean = false)
 
 @Serializable data object SettingsRoute
 
+/** Downloadable networks for the engines. */
+@Serializable data object DownloadsRoute
+
 /** The sections of the bottom navigation bar, in display order. */
 enum class TopLevelDestination(
     val route: Any,

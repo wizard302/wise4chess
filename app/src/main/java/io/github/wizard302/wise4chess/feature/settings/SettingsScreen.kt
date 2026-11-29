@@ -35,7 +35,7 @@ import androidx.compose.material3.FilterChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onClose: () -> Unit) {
+fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onClose: () -> Unit, onOpenDownloads: () -> Unit = {}) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -63,6 +63,21 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onClo
                 checked = settings.showEvaluation,
                 onChange = { onChange(settings.copy(showEvaluation = it)) },
             )
+            SectionTitle(stringResource(R.string.settings_engines))
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onOpenDownloads).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.downloads_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        stringResource(R.string.downloads_entry_description),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(painterResource(UiR.drawable.ic_chevron_right), contentDescription = null)
+            }
             SectionTitle(stringResource(R.string.settings_analysis))
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Text(stringResource(R.string.analysis_lines), style = MaterialTheme.typography.bodyLarge)
@@ -105,7 +120,7 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onClo
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     Text(
         text,
         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
@@ -116,11 +131,17 @@ private fun SectionTitle(text: String) {
 
 /** A setting that is on or off; the whole row toggles it. */
 @Composable
-private fun SwitchSetting(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchSetting(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Switch) { onChange(!checked) }
+            .clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -133,6 +154,6 @@ private fun SwitchSetting(title: String, description: String, checked: Boolean, 
             )
         }
         Spacer(Modifier.width(16.dp))
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

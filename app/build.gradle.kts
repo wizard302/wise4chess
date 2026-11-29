@@ -26,6 +26,8 @@ val hasReleaseSigning =
 android {
     namespace = "io.github.wizard302.wise4chess"
     compileSdk = 37
+    // For stripping the native libraries of the engine modules when packaging.
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "io.github.wizard302.wise4chess"
@@ -86,6 +88,9 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.systemProperty("roborazzi.test.record", "true")
+            // Maia's C++ code built for this machine, for the tests that run a tiny network.
+            it.dependsOn(":engines:maia:buildMaiaHost")
+            it.systemProperty("wise4chess.maia.library", rootProject.file("engines/maia/build/maia-host/libmaia.so").absolutePath)
             // Robolectric reaches into JDK internals to emulate Android's shared memory.
             it.jvmArgs(
                 "--add-opens=java.base/java.io=ALL-UNNAMED",
@@ -100,6 +105,7 @@ dependencies {
     implementation(project(":core:chess"))
     implementation(project(":core:ui"))
     implementation(project(":engines:cuckoo"))
+    implementation(project(":engines:maia"))
     implementation(project(":engines:stockfish"))
 
     implementation(libs.androidx.core.ktx)

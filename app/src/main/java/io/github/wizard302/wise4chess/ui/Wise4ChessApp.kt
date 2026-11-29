@@ -60,6 +60,11 @@ import io.github.wizard302.wise4chess.navigation.MoreRoute
 import io.github.wizard302.wise4chess.navigation.PlayRoute
 import io.github.wizard302.wise4chess.navigation.PuzzlesRoute
 import io.github.wizard302.wise4chess.navigation.SettingsRoute
+import io.github.wizard302.wise4chess.navigation.DownloadsRoute
+import io.github.wizard302.wise4chess.feature.settings.DownloadsScreen
+import io.github.wizard302.wise4chess.feature.settings.DownloadsViewModel
+import io.github.wizard302.wise4chess.data.downloads.Asset
+import io.github.wizard302.wise4chess.data.downloads.AssetState
 import io.github.wizard302.wise4chess.navigation.TopLevelDestination
 import io.github.wizard302.wise4chess.settings.AppSettings
 import io.github.wizard302.wise4chess.settings.LocalAppSettings
@@ -122,7 +127,13 @@ fun Wise4ChessApp() {
         }
     }
 
-    CompositionLocalProvider(LocalAppSettings provides settings) {
+    val downloadStates by container.downloads.states.collectAsStateWithLifecycle()
+    val networkAccess = NetworkAccess(
+        maiaInstalled = Asset.MAIA.any { downloadStates[it] is AssetState.Installed },
+        openDownloads = { navController.navigate(DownloadsRoute) { launchSingleTop = true } },
+    )
+
+    CompositionLocalProvider(LocalAppSettings provides settings, LocalNetworkAccess provides networkAccess) {
         Scaffold(
             // Every screen deals with the system bars itself.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -191,6 +202,7 @@ fun Wise4ChessApp() {
                             store = container.savedAnalysis,
                             restored = container.savedAnalysis.current.value,
                             threads = container.analysisThreads,
+                            maiaFile = container::maiaFile,
                         )
                     }
                     AnalysisScreen(
@@ -274,6 +286,15 @@ fun Wise4ChessApp() {
                 }
                 composable<SettingsRoute> {
                     SettingsScreen(
+                        settings = settings,
+                        onChange = { changed -> scope.launch { settingsRepository.update(changed) } },
+                        onClose = { navController.popBackStack() },
+                        onOpenDownloads = { navController.navigate(DownloadsRoute) },
+                    )
+                }
+                composable<DownloadsRoute> {
+                    DownloadsScreen(
+                        viewModel = viewModel { DownloadsViewModel(container.downloads, container::openStream) },
                         settings = settings,
                         onChange = { changed -> scope.launch { settingsRepository.update(changed) } },
                         onClose = { navController.popBackStack() },

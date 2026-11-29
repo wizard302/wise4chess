@@ -33,6 +33,14 @@ data class AppSettings(
     /** How many lines the engine shows on the analysis board, 1 to 5. */
     val analysisLines: Int = 3,
     val reviewSpeed: ReviewSpeed = ReviewSpeed.NORMAL,
+    /** Stockfish uses its full network once it has been downloaded. */
+    val fullStockfish: Boolean = true,
+    /** Which Maia-3 network to use, by its [io.github.wizard302.wise4chess.data.downloads.Asset] name. */
+    val maiaModel: String = "MAIA_5M",
+    /** The analysis board shows the moves Maia expects of a human player. */
+    val analysisMaia: Boolean = true,
+    /** The rating of that player. */
+    val maiaElo: Int = 1500,
 )
 
 /** The current settings for any composable that needs them. */
@@ -54,6 +62,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                 analysisEngine = preferences[ANALYSIS_ENGINE] ?: true,
                 analysisLines = (preferences[ANALYSIS_LINES] ?: 3).coerceIn(1, 5),
                 reviewSpeed = ReviewSpeed.entries.firstOrNull { it.name == preferences[REVIEW_SPEED] } ?: ReviewSpeed.NORMAL,
+                fullStockfish = preferences[FULL_STOCKFISH] ?: true,
+                maiaModel = preferences[MAIA_MODEL] ?: "MAIA_5M",
+                analysisMaia = preferences[ANALYSIS_MAIA] ?: true,
+                maiaElo = (preferences[MAIA_ELO] ?: 1500).coerceIn(600, 2600),
             )
         }
 
@@ -64,6 +76,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             it[ANALYSIS_ENGINE] = settings.analysisEngine
             it[ANALYSIS_LINES] = settings.analysisLines
             it[REVIEW_SPEED] = settings.reviewSpeed.name
+            it[FULL_STOCKFISH] = settings.fullStockfish
+            it[MAIA_MODEL] = settings.maiaModel
+            it[ANALYSIS_MAIA] = settings.analysisMaia
+            it[MAIA_ELO] = settings.maiaElo
         }
     }
 
@@ -73,5 +89,9 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val ANALYSIS_ENGINE = booleanPreferencesKey("analysis_engine")
         val ANALYSIS_LINES = intPreferencesKey("analysis_lines")
         val REVIEW_SPEED = stringPreferencesKey("review_speed")
+        val FULL_STOCKFISH = booleanPreferencesKey("full_stockfish")
+        val MAIA_MODEL = stringPreferencesKey("maia_model")
+        val ANALYSIS_MAIA = booleanPreferencesKey("analysis_maia")
+        val MAIA_ELO = intPreferencesKey("maia_elo")
     }
 }

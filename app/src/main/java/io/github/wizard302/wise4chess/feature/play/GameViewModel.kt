@@ -41,13 +41,27 @@ import kotlinx.coroutines.launch
  * The engines that can play as the computer opponent.
  *
  * @param minElo the weakest strength offered.
- * @param maxElo the top of the strength scale, which stands for the engine's full strength.
+ * @param maxElo the top of the strength scale; it stands for the engine's full strength if
+ *   [fullStrengthAtTop], and is just a rating otherwise.
  */
-enum class BotEngine(val displayName: String, val minElo: Int, val maxElo: Int, val defaultElo: Int) {
+enum class BotEngine(
+    val displayName: String,
+    val minElo: Int,
+    val maxElo: Int,
+    val defaultElo: Int,
+    val fullStrengthAtTop: Boolean = true,
+) {
     STOCKFISH("Stockfish", 1320, 3200, 1500),
 
     /** Much weaker at the bottom of its scale than Stockfish can be made to play. */
     CUCKOO("CuckooChess", 200, 2400, 800),
+
+    /** Plays like a human of the chosen rating; needs a downloaded network. */
+    MAIA("Maia", 600, 2600, 1500, fullStrengthAtTop = false),
+    ;
+
+    /** The rating to ask for at [elo] on the scale: null for full strength. */
+    fun limitFor(elo: Int): Int? = elo.takeIf { !fullStrengthAtTop || it < maxElo }
 }
 
 /** The computer opponent of a game. */

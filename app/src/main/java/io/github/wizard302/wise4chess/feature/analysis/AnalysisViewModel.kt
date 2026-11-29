@@ -21,6 +21,9 @@ import io.github.wizard302.wise4chess.core.chess.Pgn
 import io.github.wizard302.wise4chess.core.chess.Position
 import io.github.wizard302.wise4chess.core.chess.Side
 import io.github.wizard302.wise4chess.core.chess.toSan
+import io.github.wizard302.wise4chess.engines.maia.Maia
+import java.io.File
+import java.io.IOException
 import io.github.wizard302.wise4chess.core.engine.EngineException
 import io.github.wizard302.wise4chess.core.engine.EngineLine
 import io.github.wizard302.wise4chess.core.engine.EnginePosition
@@ -67,6 +70,12 @@ enum class EngineStatus {
     FAILED,
 }
 
+/** A move Maia expects of a human player, with how often players of the rating choose it. */
+data class HumanMove(val move: Move, val san: String, val probability: Double)
+
+/** What a player of [elo] would likely play in the position on the board, likeliest first. */
+data class HumanMoves(val elo: Int, val moves: List<HumanMove>)
+
 data class AnalysisUiState(
     val position: Position,
     val lastMove: Move?,
@@ -96,6 +105,10 @@ data class AnalysisUiState(
     val reviewProgress: Pair<Int, Int>? = null,
     /** "Retry the mistakes", while it runs. */
     val practice: PracticeUi? = null,
+    /** Maia is on: the panel keeps a line for its moves. */
+    val humanShown: Boolean = false,
+    /** Maia's moves for the position on the board, once computed. */
+    val human: HumanMoves? = null,
 ) {
     val inVariation: Boolean get() = !current.isMainLine
 
@@ -147,6 +160,7 @@ data class PracticeUi(
  * @param store where the analysis is kept so it survives the app being closed.
  * @param restored the analysis to continue; a fresh board if null.
  * @param threads how many threads the engine may use.
+ * @param maiaFile the Maia network to use for the human move, if one is on the device.
  */
 class AnalysisViewModel(
     private val launchEngine: () -> UciEngine = { error("No engine available") },
@@ -154,6 +168,7 @@ class AnalysisViewModel(
     private val store: SavedAnalysisStore? = null,
     restored: SavedAnalysis? = null,
     private val threads: Int = 1,
+    private val maiaFile: () -> File? = { null },
 ) : ViewModel() {
     private var game: Game
     private var current: GameNode
@@ -185,6 +200,12 @@ class AnalysisViewModel(
     private var reviewRefresh: Job? = null
     private var reviewDone = 0
     private var reviewTotal = 0
+
+    private var humanWanted = false
+    private var humanElo = Maia.DEFAULT_ELO
+    private var maia: Pair<File, Maia>? = null
+    private var humanJob: Job? = null
+    private var human: HumanMoves? = null
 
     private var practiceItems: List<MoveReview> = emptyList()
     private var practice: PracticeUi? = null
@@ -409,6 +430,20 @@ class AnalysisViewModel(
         publish()
     }
 
+    /** Shows Maia's moves for a player of [elo], or stops showing them. */
+    fun setHumanMoves(enabled: Boolean, elo: Int) {
+        humanWanted = enabled
+        humanElo = elo
+        predictHuman(debounce = false)
+        publish()
+    }
+
+    /** Plays the move Maia finds likeliest. */
+    fun playHumanMove() {
+        val move = human?.moves?.firstOrNull()?.move ?: return
+        onMove(move)
+    }
+
     /** The search stopped at its limit: let it run on, without one, for this position. */
     fun continueAnalysis() {
         if (!finished) return
@@ -436,6 +471,7 @@ class AnalysisViewModel(
     private fun engineActive(): Boolean = engineWanted && !engineFailed
 
     private fun analyse(debounce: Boolean = true) {
+        predictHuman(debounce)
         stopSearch(keepLines = false)
         // The engine is busy with the review, and must not give away the answers in practice.
         if (!engineActive() || paused || reviewRun != null || practice != null) return
@@ -478,6 +514,48 @@ class AnalysisViewModel(
         }
     }
 
+    private fun humanActive(): Boolean = humanWanted && practice == null && reviewRun == null && maiaFile() != null
+
+    /** Asks Maia what a human would play in the position on the board. */
+    private fun predictHuman(debounce: Boolean) {
+        humanJob?.cancel()
+        humanJob = null
+        human = null
+        val node = current
+        if (!humanActive() || node.position.legalMoves.isEmpty()) return
+        val elo = humanElo
+        humanJob = viewModelScope.launch {
+            if (debounce) delay(DEBOUNCE_MILLIS)
+            val moves = node.pathFromRoot().map { it.move!! }
+            val result = withContext(Dispatchers.Default) {
+                try {
+                    val network = humanNetwork() ?: return@withContext null
+                    val positions = Maia.positions(game.startPosition, moves)
+                    network.predict(positions, elo, elo).moves.take(HUMAN_MOVES).map {
+                        HumanMove(it.move, node.position.toSan(it.move), it.probability)
+                    }
+                } catch (_: IOException) {
+                    null
+                } catch (_: UnsatisfiedLinkError) {
+                    null
+                }
+            } ?: return@launch
+            if (node !== current) return@launch
+            human = HumanMoves(elo, result)
+            publishSoon()
+        }
+    }
+
+    /** The loaded network, reloaded when the chosen file changes. Runs off the main thread. */
+    private fun humanNetwork(): Maia? = synchronized(this) {
+        val file = maiaFile() ?: return null
+        maia?.let { (loaded, network) ->
+            if (loaded == file) return network
+            network.close()
+        }
+        Maia.load(file, threads).also { maia = file to it }
+    }
+
     private fun stopSearch(keepLines: Boolean) {
         search?.cancel()
         search = null
@@ -513,6 +591,11 @@ class AnalysisViewModel(
     }
 
     override fun onCleared() {
+        humanJob?.cancel()
+        synchronized(this) {
+            maia?.second?.close()
+            maia = null
+        }
         reviewRun?.cancel()
         practiceCheck?.cancel()
         stopSearch(keepLines = false)
@@ -792,11 +875,16 @@ class AnalysisViewModel(
             review = review,
             reviewProgress = if (reviewRun != null) reviewDone to reviewTotal else null,
             practice = practice,
+            humanShown = humanActive(),
+            human = human,
         )
     }
 
     companion object {
         const val DEFAULT_LINES = 3
+
+        /** Maia's moves shown at most. */
+        const val HUMAN_MOVES = 3
         const val MAX_LINES = 5
 
         /** Without "go on" the engine stops here: deep enough for a phone, and it saves the battery. */
