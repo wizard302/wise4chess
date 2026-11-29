@@ -33,8 +33,8 @@ android {
         applicationId = "io.github.wizard302.wise4chess"
         minSdk = 26
         targetSdk = 37
-        versionCode = 100
-        versionName = "0.1.0"
+        versionCode = 200
+        versionName = "0.2.0"
     }
 
     androidResources {
