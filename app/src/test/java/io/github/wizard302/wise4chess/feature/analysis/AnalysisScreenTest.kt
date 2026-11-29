@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -15,6 +16,7 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.wizard302.wise4chess.core.chess.Openings
 import io.github.wizard302.wise4chess.core.chess.Pgn
 import io.github.wizard302.wise4chess.core.engine.UciEngine
+import io.github.wizard302.wise4chess.core.ui.board.CHESS_BOARD_TAG
 import io.github.wizard302.wise4chess.core.ui.theme.Wise4ChessTheme
 import io.github.wizard302.wise4chess.data.SavedAnalysis
 import io.github.wizard302.wise4chess.data.SavedAnalysisStore
@@ -107,6 +109,36 @@ class AnalysisScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Make it the main line").assertExists()
         captureScreenRoboImage("build/outputs/roborazzi/analysis_move_sheet.png")
+    }
+
+    @Test
+    fun theBoardStaysPutWhileTheEngineStartsOver() {
+        // Fool's mate: the last position is over, so the engine shows no lines there.
+        val game = Pgn.parse("1. f3 e5 2. g4 Qh4# 0-1").single().game
+        val vm = AnalysisViewModel(
+            launchEngine = { UciEngine(ScriptedEngine()) },
+            openings = { names },
+            restored = SavedAnalysis.of(game, game.mainLine()[1]),
+        )
+        show(vm)
+        fun boardTop() = compose.onNodeWithTag(CHESS_BOARD_TAG).fetchSemanticsNode().positionInRoot.y
+        await { vm.state.value.engineStatus == EngineStatus.FINISHED }
+        assertEquals(vm.state.value.lineCount, vm.state.value.lines.size)
+        val top = boardTop()
+
+        // Right after a step the old lines are gone and the new ones not in yet.
+        vm.forward()
+        compose.waitForIdle()
+        assertTrue(vm.state.value.lines.size < vm.state.value.lineCount)
+        assertEquals(top, boardTop())
+        await { vm.state.value.engineStatus == EngineStatus.FINISHED }
+        assertEquals(top, boardTop())
+
+        // Mate on the board: no lines at all.
+        vm.forward()
+        compose.waitForIdle()
+        assertTrue(vm.state.value.outcome != null)
+        assertEquals(top, boardTop())
     }
 
     @Test

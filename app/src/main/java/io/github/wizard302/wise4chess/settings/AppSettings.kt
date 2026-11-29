@@ -8,11 +8,19 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+
+/** How long the engine looks at each position of a game under review. */
+enum class ReviewSpeed(val millisPerPosition: Long) {
+    FAST(300),
+    NORMAL(1000),
+    DEEP(3000),
+}
 
 /** The user's preferences. Defaults apply until something has been changed. */
 data class AppSettings(
@@ -24,6 +32,7 @@ data class AppSettings(
     val analysisEngine: Boolean = true,
     /** How many lines the engine shows on the analysis board, 1 to 5. */
     val analysisLines: Int = 3,
+    val reviewSpeed: ReviewSpeed = ReviewSpeed.NORMAL,
 )
 
 /** The current settings for any composable that needs them. */
@@ -44,6 +53,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
                 showEvaluation = preferences[SHOW_EVALUATION] ?: false,
                 analysisEngine = preferences[ANALYSIS_ENGINE] ?: true,
                 analysisLines = (preferences[ANALYSIS_LINES] ?: 3).coerceIn(1, 5),
+                reviewSpeed = ReviewSpeed.entries.firstOrNull { it.name == preferences[REVIEW_SPEED] } ?: ReviewSpeed.NORMAL,
             )
         }
 
@@ -53,6 +63,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             it[SHOW_EVALUATION] = settings.showEvaluation
             it[ANALYSIS_ENGINE] = settings.analysisEngine
             it[ANALYSIS_LINES] = settings.analysisLines
+            it[REVIEW_SPEED] = settings.reviewSpeed.name
         }
     }
 
@@ -61,5 +72,6 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val SHOW_EVALUATION = booleanPreferencesKey("show_evaluation")
         val ANALYSIS_ENGINE = booleanPreferencesKey("analysis_engine")
         val ANALYSIS_LINES = intPreferencesKey("analysis_lines")
+        val REVIEW_SPEED = stringPreferencesKey("review_speed")
     }
 }

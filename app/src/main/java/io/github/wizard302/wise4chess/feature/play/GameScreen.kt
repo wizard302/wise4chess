@@ -236,7 +236,7 @@ fun GameScreen(viewModel: GameViewModel, onClose: () -> Unit, onAnalyse: (() -> 
                 } else {
                     if (onAnalyse != null) {
                         ControlButton(
-                            UiR.drawable.ic_analytics, stringResource(R.string.action_analyse), onAnalyse,
+                            UiR.drawable.ic_analytics, stringResource(R.string.action_review), onAnalyse,
                             Modifier.weight(1f),
                         )
                     }
@@ -267,7 +267,7 @@ fun GameScreen(viewModel: GameViewModel, onClose: () -> Unit, onAnalyse: (() -> 
                         TextButton(onClick = {
                             announced = end
                             onAnalyse()
-                        }) { Text(stringResource(R.string.action_analyse)) }
+                        }) { Text(stringResource(R.string.action_review)) }
                     }
                     TextButton(onClick = { announced = end }) { Text(stringResource(R.string.action_close)) }
                 }

@@ -24,6 +24,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Wise4Chess"
 include(":app")
+include(":core:analysis")
 include(":core:chess")
 include(":core:engine")
 include(":core:ui")

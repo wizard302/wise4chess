@@ -73,6 +73,7 @@ private class BoardMemory(var position: Position) {
  * @param arrows drawn over the pieces, for suggested moves.
  * @param upsideDownSide pieces of this side are drawn rotated by 180°, for two players facing
  *   each other across one device.
+ * @param badge a mark in the corner of a square, such as the verdict on the last move.
  */
 @Composable
 fun ChessBoard(
@@ -88,6 +89,7 @@ fun ChessBoard(
     colors: BoardColors = BoardColors.Green,
     showCoordinates: Boolean = true,
     showLegalMoves: Boolean = true,
+    badge: BoardBadge? = null,
 ) {
     val painters = rememberPiecePainters()
     val textMeasurer = rememberTextMeasurer(cacheSize = 16)
@@ -274,6 +276,7 @@ fun ChessBoard(
                 )
             }
         }
+        if (badge != null && !animating) drawBadge(badge, geometry, textMeasurer)
         for (arrow in arrows) drawArrow(arrow, geometry)
 
         if (dragged != null) {

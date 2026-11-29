@@ -79,9 +79,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.wizard302.wise4chess.R
 import io.github.wizard302.wise4chess.audio.SoundPlayer
+import io.github.wizard302.wise4chess.core.analysis.MoveClass
+import io.github.wizard302.wise4chess.core.chess.CommentCommands
+import io.github.wizard302.wise4chess.core.chess.GameNode
 import io.github.wizard302.wise4chess.core.chess.Termination
 import io.github.wizard302.wise4chess.core.engine.Score
 import io.github.wizard302.wise4chess.core.ui.R as UiR
+import io.github.wizard302.wise4chess.core.ui.board.BoardBadge
 import io.github.wizard302.wise4chess.core.ui.board.ChessBoard
 import io.github.wizard302.wise4chess.core.ui.board.EvalBar
 import io.github.wizard302.wise4chess.core.ui.board.whiteShare
@@ -100,7 +104,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Sheet { MOVE, LINES, PLAY_COMPUTER, PLAY_FRIEND }
+private enum class Sheet { MOVE, LINES, PLAY_COMPUTER, PLAY_FRIEND, COUNTS }
 
 /** The order the assessment glyphs are offered in, by NAG. */
 private val GLYPH_ORDER = listOf(3, 1, 5, 6, 2, 4)
@@ -113,6 +117,7 @@ fun AnalysisScreen(
     onClose: () -> Unit,
     onEditPosition: (fen: String) -> Unit,
     onPlay: (GameSetup) -> Unit,
+    reviewOnOpen: Boolean = false,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings = LocalAppSettings.current
@@ -133,6 +138,9 @@ fun AnalysisScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.resume() }
     LaunchedEffect(settings.analysisEngine) { viewModel.setEngineEnabled(settings.analysisEngine) }
     LaunchedEffect(settings.analysisLines) { viewModel.setLineCount(settings.analysisLines) }
+    LaunchedEffect(settings.reviewSpeed) { viewModel.setReviewSpeed(settings.reviewSpeed.millisPerPosition) }
+    // Asked for when the board was opened to review a game; does nothing once the review exists.
+    LaunchedEffect(Unit) { if (reviewOnOpen) viewModel.startReview() }
 
     var menuOpen by remember { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
@@ -194,6 +202,14 @@ fun AnalysisScreen(
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.review_game)) },
+                            enabled = state.reviewProgress == null && state.practice == null && state.rows.isNotEmpty(),
+                            onClick = {
+                                menuOpen = false
+                                viewModel.startReview()
+                            },
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.analysis_play_computer)) },
                             onClick = {
                                 menuOpen = false
@@ -252,20 +268,35 @@ fun AnalysisScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
+        val practice = state.practice
         Column(Modifier.fillMaxSize().padding(padding)) {
-            EnginePanel(
-                state = state,
-                onToggle = { onSettingsChange(settings.copy(analysisEngine = !settings.analysisEngine)) },
-                onLineCount = { sheet = Sheet.LINES },
-                onGoDeeper = viewModel::continueAnalysis,
-                onPlayLine = viewModel::playLine,
-            )
+            val progress = state.reviewProgress
+            when {
+                practice != null -> PracticePanel(practice)
+                progress != null -> ReviewProgressPanel(progress.first, progress.second, viewModel::cancelReview)
+                else -> EnginePanel(
+                    state = state,
+                    onToggle = { onSettingsChange(settings.copy(analysisEngine = !settings.analysisEngine)) },
+                    onLineCount = { sheet = Sheet.LINES },
+                    onGoDeeper = viewModel::continueAnalysis,
+                    onPlayLine = viewModel::playLine,
+                )
+            }
             val arrows = remember(state.lines) { engineArrows(state.lines.map { it.move }) }
+            val reviewed = state.currentReview
+            val badgeStyle = reviewed?.let { styleOf(it.moveClass) }
+            val badgeIcon = badgeStyle?.icon?.let { painterResource(it) }
+            val badge = if (practice == null && reviewed != null && badgeStyle != null) {
+                BoardBadge(reviewed.node.move!!.to, badgeStyle.color, badgeStyle.text, badgeIcon)
+            } else {
+                null
+            }
+            val showEngine = state.engineOn && practice == null && progress == null
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val barWidth = if (state.engineOn) 12.dp else 0.dp
+                val barWidth = if (showEngine) 12.dp else 0.dp
                 val boardSize = maxWidth - barWidth
                 Row {
-                    if (state.engineOn) {
+                    if (showEngine) {
                         val evaluation = state.evaluation
                         EvalBar(
                             whiteShare = evaluation?.let {
@@ -276,15 +307,42 @@ fun AnalysisScreen(
                         )
                     }
                     ChessBoard(
-                        position = state.position,
+                        position = practice?.position ?: state.position,
                         onMove = viewModel::onMove,
                         modifier = Modifier.size(boardSize),
                         orientation = state.orientation,
-                        lastMove = state.lastMove,
+                        lastMove = if (practice != null) practice.lastMove else state.lastMove,
+                        interactive = practice == null ||
+                            practice.status == PracticeStatus.THINKING || practice.status == PracticeStatus.WRONG,
                         dragEnabled = settings.dragPieces,
-                        arrows = if (state.engineOn) arrows else emptyList(),
+                        arrows = if (showEngine) arrows else emptyList(),
+                        badge = badge,
                     )
                 }
+            }
+            if (practice != null) {
+                Spacer(Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    val answered = practice.status == PracticeStatus.RIGHT || practice.status == PracticeStatus.SHOWN
+                    if (!practice.finished) {
+                        ControlButton(
+                            UiR.drawable.ic_lightbulb, stringResource(R.string.practice_show), viewModel::showPracticeAnswer,
+                            Modifier.weight(1f), enabled = !answered && practice.status != PracticeStatus.CHECKING,
+                        )
+                        ControlButton(
+                            UiR.drawable.ic_chevron_right, stringResource(R.string.practice_next), viewModel::nextPractice,
+                            Modifier.weight(1f), enabled = answered,
+                        )
+                    }
+                    ControlButton(
+                        UiR.drawable.ic_close, stringResource(R.string.practice_exit), viewModel::exitPractice,
+                        Modifier.weight(1f),
+                    )
+                }
+                return@Column
+            }
+            if (reviewed != null) {
+                ExplanationCard(reviewed, state.opening?.name, viewModel::playBestInstead)
             }
             state.opening?.let { opening ->
                 Text(
@@ -296,7 +354,26 @@ fun AnalysisScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            MoveList(state, viewModel::select, Modifier.weight(1f).fillMaxWidth())
+            val review = state.review
+            val header: (@Composable () -> Unit)? = when {
+                review != null -> {
+                    {
+                        ReviewSummary(
+                            review = review,
+                            current = state.current,
+                            onSelectPly = viewModel::selectMainLinePly,
+                            onDetails = { sheet = Sheet.COUNTS },
+                            onPractice = viewModel::startPractice,
+                            onFinish = viewModel::startReview,
+                        )
+                    }
+                }
+                progress == null && state.rows.isNotEmpty() -> {
+                    { ReviewPrompt(viewModel::startReview) }
+                }
+                else -> null
+            }
+            MoveList(state, viewModel::select, Modifier.weight(1f).fillMaxWidth(), header)
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
                 ControlButton(
                     UiR.drawable.ic_more_horiz, stringResource(R.string.analysis_move_actions), { sheet = Sheet.MOVE },
@@ -329,7 +406,7 @@ fun AnalysisScreen(
             onGlyph = viewModel::setMoveGlyph,
             onComment = {
                 sheet = null
-                editingComment = state.current.comment
+                editingComment = CommentCommands.text(state.current.comment)
             },
             onMakeMainLine = {
                 sheet = null
@@ -342,6 +419,7 @@ fun AnalysisScreen(
             onDeleteFromHere = { delete(viewModel::deleteFromHere) },
             onDeleteContinuation = { delete(viewModel::deleteContinuation) },
         )
+        Sheet.COUNTS -> state.review?.let { ClassCountsSheet(it, onDismiss = { sheet = null }) }
         Sheet.LINES -> LineCountSheet(
             count = settings.analysisLines,
             onChange = { onSettingsChange(settings.copy(analysisLines = it)) },
@@ -455,31 +533,35 @@ private fun EnginePanel(
                 modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = switchLabel },
             )
         }
-        if (state.engineOn && state.outcome == null) {
-            state.lines.forEachIndexed { index, line ->
+        if (state.engineOn) {
+            // Room for every line, filled or not: the board below must not move while the
+            // engine starts over at each move, nor at the end of the game.
+            val lines = if (state.outcome == null) state.lines else emptyList()
+            repeat(maxOf(state.lineCount, lines.size)) { index ->
+                val line = lines.getOrNull(index)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onPlayLine(index) }
+                        .then(if (line != null) Modifier.clickable { onPlayLine(index) } else Modifier)
                         .padding(horizontal = 12.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        formatScore(line.score),
+                        line?.let { formatScore(it.score) } ?: "",
                         modifier = Modifier.widthIn(min = 48.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        line.text,
+                        line?.text ?: "",
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            if (state.lines.isNotEmpty()) Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
@@ -487,18 +569,26 @@ private fun EnginePanel(
 /** The game written out with its variations; tapping a move goes to it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MoveList(state: AnalysisUiState, onSelect: (io.github.wizard302.wise4chess.core.chess.GameNode) -> Unit, modifier: Modifier) {
+private fun MoveList(
+    state: AnalysisUiState,
+    onSelect: (GameNode) -> Unit,
+    modifier: Modifier,
+    header: (@Composable () -> Unit)? = null,
+) {
     val listState = rememberLazyListState()
-    val currentRow = remember(state.rows, state.current) {
-        state.rows.indexOfFirst { row -> row.items.any { it is MoveListItem.MoveItem && it.node === state.current } }
+    val headerItems = if (header != null) 1 else 0
+    val currentRow = remember(state.rows, state.current, headerItems) {
+        val row = state.rows.indexOfFirst { row -> row.items.any { it is MoveListItem.MoveItem && it.node === state.current } }
+        if (row < 0) row else row + headerItems
     }
+    val classes = remember(state.review) { state.review?.moves?.associateBy({ it.node }, { it.moveClass }) ?: emptyMap() }
     LaunchedEffect(currentRow) {
         if (currentRow < 0) return@LaunchedEffect
         val visible = listState.layoutInfo.visibleItemsInfo
         val shown = visible.any { it.index == currentRow && it.offset >= 0 && it.offset + it.size <= listState.layoutInfo.viewportEndOffset }
         if (!shown) listState.animateScrollToItem(currentRow)
     }
-    if (state.rows.isEmpty()) {
+    if (state.rows.isEmpty() && header == null) {
         Text(
             stringResource(R.string.analysis_empty),
             modifier = modifier.padding(16.dp),
@@ -508,6 +598,7 @@ private fun MoveList(state: AnalysisUiState, onSelect: (io.github.wizard302.wise
         return
     }
     LazyColumn(modifier, state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)) {
+        if (header != null) item { header() }
         itemsIndexed(state.rows) { _, row ->
             val variation = row.depth > 0
             FlowRow(
@@ -518,7 +609,8 @@ private fun MoveList(state: AnalysisUiState, onSelect: (io.github.wizard302.wise
             ) {
                 for (item in row.items) {
                     when (item) {
-                        is MoveListItem.MoveItem -> MoveChip(item, current = item.node === state.current, variation, onSelect)
+                        is MoveListItem.MoveItem ->
+                            MoveChip(item, current = item.node === state.current, variation, classes[item.node], onSelect)
                         is MoveListItem.Comment -> Text(
                             item.text,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
@@ -538,7 +630,8 @@ private fun MoveChip(
     item: MoveListItem.MoveItem,
     current: Boolean,
     variation: Boolean,
-    onSelect: (io.github.wizard302.wise4chess.core.chess.GameNode) -> Unit,
+    moveClass: MoveClass?,
+    onSelect: (GameNode) -> Unit,
 ) {
     val style = if (variation) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge
     val color = when {
@@ -552,6 +645,7 @@ private fun MoveChip(
             .background(if (current) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
             .clickable { onSelect(item.node) }
             .padding(horizontal = 5.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         item.number?.let {
             Text(
@@ -566,6 +660,36 @@ private fun MoveChip(
             fontWeight = if (current || !variation) FontWeight.SemiBold else FontWeight.Normal,
             color = color,
         )
+        if (moveClass != null && moveClass != MoveClass.GOOD && moveClass != MoveClass.EXCELLENT) {
+            Spacer(Modifier.width(3.dp))
+            ClassBadge(moveClass, size = 14)
+        }
+    }
+}
+
+/** An offer to review the game, at the top of the move list until there is a review. */
+@Composable
+private fun ReviewPrompt(onReview: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onReview)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(UiR.drawable.ic_analytics), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.review_game), style = MaterialTheme.typography.titleSmall)
+            Text(
+                stringResource(R.string.review_game_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

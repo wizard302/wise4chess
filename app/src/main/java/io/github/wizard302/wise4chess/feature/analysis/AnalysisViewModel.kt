@@ -3,6 +3,14 @@ package io.github.wizard302.wise4chess.feature.analysis
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.wizard302.wise4chess.audio.Sound
+import io.github.wizard302.wise4chess.core.analysis.GameReview
+import io.github.wizard302.wise4chess.core.analysis.MoveClass
+import io.github.wizard302.wise4chess.core.analysis.MoveReview
+import io.github.wizard302.wise4chess.core.analysis.ReviewRunner
+import io.github.wizard302.wise4chess.core.analysis.StoredEvals
+import io.github.wizard302.wise4chess.core.analysis.reviewGame
+import io.github.wizard302.wise4chess.core.analysis.winPercent
+import io.github.wizard302.wise4chess.core.chess.CommentCommands
 import io.github.wizard302.wise4chess.core.chess.Game
 import io.github.wizard302.wise4chess.core.chess.GameNode
 import io.github.wizard302.wise4chess.core.chess.Move
@@ -12,6 +20,7 @@ import io.github.wizard302.wise4chess.core.chess.Outcome
 import io.github.wizard302.wise4chess.core.chess.Pgn
 import io.github.wizard302.wise4chess.core.chess.Position
 import io.github.wizard302.wise4chess.core.chess.Side
+import io.github.wizard302.wise4chess.core.chess.toSan
 import io.github.wizard302.wise4chess.core.engine.EngineException
 import io.github.wizard302.wise4chess.core.engine.EngineLine
 import io.github.wizard302.wise4chess.core.engine.EnginePosition
@@ -32,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One line of the engine's analysis, ready to show. */
 data class AnalysisLine(
@@ -74,17 +84,59 @@ data class AnalysisUiState(
     val nodesPerSecond: Long? = null,
     /** Best first. */
     val lines: List<AnalysisLine> = emptyList(),
+    /** Lines the engine is asked for; the panel keeps room for this many. */
+    val lineCount: Int = 1,
     /** The evaluation from White's point of view, once there is one. */
     val evaluation: Score? = null,
     /** The move on the board is in a variation inside another variation. */
     val nestedVariation: Boolean = false,
+    /** The review of the main line, as far as it has been evaluated; null if it has none. */
+    val review: GameReview? = null,
+    /** Positions evaluated so far and in all while a review runs. */
+    val reviewProgress: Pair<Int, Int>? = null,
+    /** "Retry the mistakes", while it runs. */
+    val practice: PracticeUi? = null,
 ) {
     val inVariation: Boolean get() = !current.isMainLine
+
+    /** The verdict on the move on the board, once it has been reviewed. */
+    val currentReview: MoveReview? get() = review?.of(current)
 
     val canGoBack: Boolean get() = !current.isRoot
     val canGoForward: Boolean get() = current.mainChild != null
     val engineOn: Boolean get() = engineStatus != EngineStatus.OFF && engineStatus != EngineStatus.FAILED
 }
+
+enum class PracticeStatus {
+    /** Waiting for the person's move. */
+    THINKING,
+
+    /** The engine is judging the person's move. */
+    CHECKING,
+    WRONG,
+    RIGHT,
+
+    /** The person gave up and was shown the move. */
+    SHOWN,
+}
+
+/** One mistake of the game set as a puzzle: find a better move. */
+data class PracticeUi(
+    val index: Int,
+    val total: Int,
+    /** The side whose mistakes are retried. */
+    val side: Side,
+    /** The position on the board: before the mistake, or after the answer. */
+    val position: Position,
+    val lastMove: Move?,
+    /** The move played in the game, to beat. */
+    val mistake: String,
+    val status: PracticeStatus,
+    /** The last move tried or shown, in SAN. */
+    val answer: String? = null,
+    val solved: Int = 0,
+    val finished: Boolean = false,
+)
 
 /**
  * The analysis board: a game tree to explore and annotate, with an engine looking at the
@@ -127,6 +179,17 @@ class AnalysisViewModel(
     /** The game as it was before the last deletion, to bring it back. */
     private var beforeDeletion: SavedAnalysis? = null
 
+    private var reviewMillis = 1000L
+    private var review: GameReview? = null
+    private var reviewRun: Job? = null
+    private var reviewRefresh: Job? = null
+    private var reviewDone = 0
+    private var reviewTotal = 0
+
+    private var practiceItems: List<MoveReview> = emptyList()
+    private var practice: PracticeUi? = null
+    private var practiceCheck: Job? = null
+
     init {
         val restoredGame = restored?.restore()
         game = restoredGame?.first ?: Game()
@@ -141,6 +204,7 @@ class AnalysisViewModel(
     init {
         viewModelScope.launch {
             names = openings()
+            refreshReview()
             publish()
         }
     }
@@ -157,6 +221,10 @@ class AnalysisViewModel(
 
     /** A move made on the board: follows it if the tree already has it, else adds a variation. */
     fun onMove(move: Move) {
+        if (practice != null) {
+            practiceMove(move)
+            return
+        }
         if (!current.position.isLegal(move)) return
         val known = current.children.any { it.move == move }
         moveTo(current.addMove(move), withSound = true)
@@ -172,7 +240,7 @@ class AnalysisViewModel(
     }
 
     fun select(node: GameNode) {
-        if (node === current) return
+        if (node === current || practice != null) return
         moveTo(node, withSound = false)
         persist()
         publish()
@@ -183,6 +251,7 @@ class AnalysisViewModel(
     }
 
     fun forward() {
+        if (practice != null) return
         val next = current.mainChild ?: return
         moveTo(next, withSound = true)
         persist()
@@ -190,6 +259,13 @@ class AnalysisViewModel(
     }
 
     fun toStart() = select(game.root)
+
+    /** Goes to the position after [ply] moves of the main line, as picked on the evaluation graph. */
+    fun selectMainLinePly(ply: Int) {
+        var node = game.root
+        repeat(ply) { node = node.mainChild ?: return@repeat }
+        select(node)
+    }
 
     /** To the end of the line being looked at. */
     fun toEnd() {
@@ -298,7 +374,7 @@ class AnalysisViewModel(
 
     /** The comment after the move on the board (before the first move: on the whole game). */
     fun setComment(text: String) {
-        current.comment = text.trim().replace(Regex("\\s+"), " ")
+        current.comment = CommentCommands.replaceText(current.comment, text)
         treeChanged()
         persist()
         publish()
@@ -306,6 +382,7 @@ class AnalysisViewModel(
 
     private fun treeChanged() {
         rows = moveListRows(game)
+        if (review != null || reviewRun != null) refreshReview()
     }
 
     private fun persist() {
@@ -360,7 +437,8 @@ class AnalysisViewModel(
 
     private fun analyse(debounce: Boolean = true) {
         stopSearch(keepLines = false)
-        if (!engineActive() || paused) return
+        // The engine is busy with the review, and must not give away the answers in practice.
+        if (!engineActive() || paused || reviewRun != null || practice != null) return
         val node = current
         if (node.outcome != null || node.position.legalMoves.isEmpty()) return
         val unlimited = unlimitedNode === node
@@ -435,10 +513,228 @@ class AnalysisViewModel(
     }
 
     override fun onCleared() {
+        reviewRun?.cancel()
+        practiceCheck?.cancel()
         stopSearch(keepLines = false)
         engine?.close()
         engine = null
     }
+
+    // --- Game review ---
+
+    /** How long the engine looks at each position when reviewing, following the user's setting. */
+    fun setReviewSpeed(millisPerPosition: Long) {
+        reviewMillis = millisPerPosition
+    }
+
+    /**
+     * Has the engine evaluate every position of the main line that has no evaluation yet, then
+     * judges the moves. What was evaluated before, or came with the PGN, is kept.
+     */
+    fun startReview() {
+        if (reviewRun != null || practice != null) return
+        val line = listOf(game.root) + game.mainLine()
+        if (line.size < 2) return
+        val missing = line.indices.filter { index ->
+            val node = line[index]
+            node.outcome == null && node.position.legalMoves.isNotEmpty() && StoredEvals.read(node) == null
+        }
+        if (missing.isEmpty()) {
+            refreshReview()
+            return
+        }
+        stopSearch(keepLines = false)
+        reviewDone = 0
+        reviewTotal = missing.size
+        val moves = line.drop(1).map { it.move!! }
+        reviewRun = viewModelScope.launch {
+            try {
+                val running = engine()
+                ReviewRunner(running, reviewMillis).evaluate(game.startPosition, moves, missing).collect { (ply, eval) ->
+                    StoredEvals.write(line[ply], eval)
+                    reviewDone++
+                    // Judging takes a moment; show the verdicts in batches as they come in.
+                    if (reviewDone % REVIEW_BATCH == 0) {
+                        refreshReview()
+                        persist() // a review cut short by the app closing keeps what it found
+                    }
+                    publish()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: EngineException) {
+                onEngineFailure()
+            } catch (_: java.io.IOException) {
+                onEngineFailure()
+            } catch (_: IllegalStateException) {
+                onEngineFailure()
+            } finally {
+                reviewRun = null
+                refreshReview()
+                persist()
+                analyse(debounce = false)
+                publish()
+            }
+        }
+        publish()
+    }
+
+    /** Stops a review; what has been evaluated is kept, and the review can be finished later. */
+    fun cancelReview() {
+        reviewRun?.cancel()
+    }
+
+    /** Judges the main line again from the evaluations in the tree, off the main thread. */
+    private fun refreshReview() {
+        if (StoredEvals.read(game.root) == null) {
+            if (review != null) {
+                review = null
+                publish()
+            }
+            return
+        }
+        // The tree is not thread-safe: the work runs on a copy and is mapped back by position in the line.
+        val text = Pgn.write(game)
+        val line = game.mainLine()
+        val currentNames = names
+        reviewRefresh?.cancel()
+        reviewRefresh = viewModelScope.launch {
+            val copied = withContext(Dispatchers.Default) {
+                val copy = Pgn.parse(text).firstOrNull()?.game ?: return@withContext null
+                reviewGame(copy, currentNames) { StoredEvals.read(it) }
+            } ?: return@launch
+            if (game.mainLine() != line) return@launch
+            review = copied.copy(moves = copied.moves.mapIndexed { index, move -> move.copy(node = line[index]) })
+            publish()
+        }
+    }
+
+    /** Plays the engine's preferred move instead of the one under review, as a variation. */
+    fun playBestInstead() {
+        val reviewed = review?.of(current) ?: return
+        val best = reviewed.bestMove ?: return
+        val parent = current.parent ?: return
+        moveTo(parent, withSound = false)
+        onMove(best)
+    }
+
+    // --- Retrying the mistakes ---
+
+    /** Sets the mistakes of the side at the bottom of the board as puzzles, one after another. */
+    fun startPractice() {
+        val reviewed = review ?: return
+        if (reviewRun != null) return
+        val side = orientation
+        practiceItems = reviewed.moves.filter {
+            it.mover == side && it.bestMove != null &&
+                (it.moveClass == MoveClass.MISTAKE || it.moveClass == MoveClass.MISS || it.moveClass == MoveClass.BLUNDER)
+        }
+        stopSearch(keepLines = false)
+        practice = if (practiceItems.isEmpty()) {
+            PracticeUi(0, 0, side, current.position, current.move, "", PracticeStatus.SHOWN, finished = true)
+        } else {
+            puzzle(0, solved = 0)
+        }
+        publish()
+    }
+
+    private fun puzzle(index: Int, solved: Int): PracticeUi {
+        val item = practiceItems[index]
+        val before = item.node.parent!!
+        return PracticeUi(
+            index = index,
+            total = practiceItems.size,
+            side = item.mover,
+            position = before.position,
+            lastMove = before.move,
+            mistake = item.node.san!!,
+            status = PracticeStatus.THINKING,
+            solved = solved,
+        )
+    }
+
+    private fun practiceMove(move: Move) {
+        val now = practice ?: return
+        if (now.status != PracticeStatus.THINKING && now.status != PracticeStatus.WRONG) return
+        if (!now.position.isLegal(move)) return
+        val item = practiceItems[now.index]
+        val san = now.position.toSan(move)
+        when (move) {
+            item.bestMove -> answered(move, san, right = true)
+            item.node.move -> {
+                practice = now.copy(status = PracticeStatus.WRONG, answer = san)
+                publish()
+            }
+            else -> {
+                // Other moves may be just as good: the engine has a quick look.
+                practice = now.copy(status = PracticeStatus.CHECKING, answer = san)
+                publish()
+                practiceCheck = viewModelScope.launch {
+                    val good = try {
+                        val running = engine()
+                        val after = EnginePosition(game.startPosition, item.node.parent!!.pathFromRoot().map { it.move!! } + move)
+                        var score: Score? = null
+                        running.search(after, SearchLimits(moveTimeMillis = PRACTICE_CHECK_MILLIS)).collect { update ->
+                            if (update is SearchUpdate.Info) score = update.line.score.forWhite(after.current.sideToMove)
+                        }
+                        val found = score
+                        found != null && item.winBefore - winPercent(found, item.mover) <= GOOD_ENOUGH_LOSS
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (practice?.index == now.index) {
+                        if (good) {
+                            answered(move, san, right = true)
+                        } else {
+                            practice = practice?.copy(status = PracticeStatus.WRONG, answer = san)
+                            publish()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun answered(move: Move, san: String, right: Boolean) {
+        val now = practice ?: return
+        mutableSounds.tryEmit(if (isCaptureOn(now.position, move)) Sound.CAPTURE else Sound.MOVE)
+        practice = now.copy(
+            position = now.position.play(move),
+            lastMove = move,
+            status = if (right) PracticeStatus.RIGHT else PracticeStatus.SHOWN,
+            answer = san,
+            solved = now.solved + if (right) 1 else 0,
+        )
+        publish()
+    }
+
+    /** Gives up on the current mistake and shows the engine's move. */
+    fun showPracticeAnswer() {
+        val now = practice ?: return
+        if (now.finished || now.status == PracticeStatus.RIGHT || now.status == PracticeStatus.SHOWN) return
+        practiceCheck?.cancel()
+        val best = practiceItems[now.index].bestMove ?: return
+        answered(best, now.position.toSan(best), right = false)
+    }
+
+    fun nextPractice() {
+        val now = practice ?: return
+        practice = if (now.index + 1 < now.total) puzzle(now.index + 1, now.solved) else now.copy(finished = true)
+        publish()
+    }
+
+    fun exitPractice() {
+        practiceCheck?.cancel()
+        practice = null
+        practiceItems = emptyList()
+        analyse(debounce = false)
+        publish()
+    }
+
+    private fun isCaptureOn(position: Position, move: Move): Boolean =
+        !move.isCastling && (move.isEnPassant || position.pieceAt(move.to) != null)
 
     // --- State ---
 
@@ -490,8 +786,12 @@ class AnalysisViewModel(
                 val move = line.pv.firstOrNull() ?: return@mapNotNull null
                 AnalysisLine(line.score.forWhite(position.sideToMove), move, numberedLine(position, line.pv.take(LINE_PLIES)))
             }.distinctBy { it.move },
+            lineCount = lineCount,
             evaluation = best?.score?.forWhite(position.sideToMove),
             nestedVariation = branchOf(current)?.parent?.isMainLine == false,
+            review = review,
+            reviewProgress = if (reviewRun != null) reviewDone to reviewTotal else null,
+            practice = practice,
         )
     }
 
@@ -507,5 +807,14 @@ class AnalysisViewModel(
         private const val PUBLISH_INTERVAL_MILLIS = 150L
         private const val LINE_PLIES = 12
         private const val HASH_MB = 64
+
+        /** Positions evaluated between updates of the verdicts while a review runs. */
+        private const val REVIEW_BATCH = 8
+
+        /** How long the engine looks at a move tried in practice. */
+        private const val PRACTICE_CHECK_MILLIS = 600L
+
+        /** A move tried in practice counts if it loses no more than this against the best one. */
+        private const val GOOD_ENOUGH_LOSS = 5.0
     }
 }

@@ -96,6 +96,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:analysis"))
     implementation(project(":core:chess"))
     implementation(project(":core:ui"))
     implementation(project(":engines:cuckoo"))

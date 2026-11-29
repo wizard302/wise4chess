@@ -31,6 +31,15 @@ work for this project.
 | Evaluation network `nn-61e7af4bb97d.nnue` (`engines/stockfish/nets`), embedded in the engine binary | <https://tests.stockfishchess.org/nns> | CC0-1.0 |
 | Chess opening names by the Lichess contributors (`app/src/main/assets/openings.tsv`, made by `tools/openings/fetch.py` from commit `48a8c0e`) | <https://github.com/lichess-org/chess-openings> | CC0-1.0 |
 
+## Algorithms
+
+Reimplemented from their published descriptions and source; no code was copied.
+
+| Algorithm | Source | License of the source |
+|---|---|---|
+| Winning chances from centipawns, move and game accuracy (`core/analysis/WinChance.kt`) | <https://github.com/lichess-org/lila> (`AccuracyPercent.scala`) | AGPL-3.0-or-later |
+| Sacrifice test and the rules for "!!" and "!" moves (`core/analysis/Material.kt`, `Review.kt`) | <https://github.com/franciscoBSalgueiro/en-croissant> | GPL-3.0 |
+
 ## Development tools (not shipped in the app)
 
 | Component | Source | License |

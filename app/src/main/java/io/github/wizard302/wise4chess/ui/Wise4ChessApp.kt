@@ -97,8 +97,8 @@ fun Wise4ChessApp() {
     }
 
     /** Shows the analysis board with what the analysis store holds, replacing a board already open. */
-    fun openAnalysisBoard() {
-        navController.navigate(AnalysisBoardRoute) {
+    fun openAnalysisBoard(review: Boolean = false) {
+        navController.navigate(AnalysisBoardRoute(review)) {
             popUpTo<AnalysisBoardRoute> { inclusive = true }
         }
     }
@@ -178,11 +178,12 @@ fun Wise4ChessApp() {
                     }
                     AnalysisHomeScreen(
                         viewModel = viewModel,
-                        onOpenBoard = ::openAnalysisBoard,
+                        onOpenBoard = { openAnalysisBoard() },
                         onOpenEditor = { navController.navigate(EditorRoute()) },
                     )
                 }
-                composable<AnalysisBoardRoute> {
+                composable<AnalysisBoardRoute> { entry ->
+                    val route = entry.toRoute<AnalysisBoardRoute>()
                     val viewModel = viewModel {
                         AnalysisViewModel(
                             launchEngine = container.launchStockfish,
@@ -257,8 +258,8 @@ fun Wise4ChessApp() {
                         onAnalyse = {
                             val game = viewModel.gameForAnalysis(you)
                             val whiteAtBottom = viewModel.state.value.orientation == Side.WHITE
-                            container.savedAnalysis.save(SavedAnalysis.of(game, game.lastNode, whiteAtBottom))
-                            openAnalysisBoard()
+                            container.savedAnalysis.save(SavedAnalysis.of(game, game.root, whiteAtBottom))
+                            openAnalysisBoard(review = true)
                         },
                     )
                 }

@@ -80,6 +80,39 @@ class Position internal constructor(
             (Bitboards.bishopAttacks(square, occupancy) and (bishops or queens)) or
             (Bitboards.rookAttacks(square, occupancy) and (rooks or queens))
 
+    /**
+     * Squares the piece on [square] attacks, whether or not it could legally move there (it may
+     * be pinned, or the square may hold a piece of its own side). Empty if [square] is empty.
+     */
+    fun attacksFrom(square: Square): List<Square> {
+        val index = square.index
+        val bit = 1L shl index
+        val bits = when (typeAt(index)) {
+            0 -> PAWN_ATTACKS[if (white and bit != 0L) 0 else 1][index]
+            1 -> Bitboards.KNIGHT[index]
+            2 -> Bitboards.bishopAttacks(index, occupied)
+            3 -> Bitboards.rookAttacks(index, occupied)
+            4 -> Bitboards.bishopAttacks(index, occupied) or Bitboards.rookAttacks(index, occupied)
+            5 -> Bitboards.KING[index]
+            else -> 0L
+        }
+        return squaresOf(bits)
+    }
+
+    /** Pieces of [side] that attack [square]. */
+    fun attackersOf(square: Square, side: Side): List<Square> =
+        squaresOf(attackersTo(square.index, occupied) and sideBoard(side))
+
+    private fun squaresOf(bits: Long): List<Square> {
+        val result = ArrayList<Square>(bits.countOneBits())
+        var rest = bits
+        while (rest != 0L) {
+            result.add(Square(rest.countTrailingZeroBits()))
+            rest = rest and (rest - 1)
+        }
+        return result
+    }
+
     /** True if the side to move is in check. */
     val isCheck: Boolean
         get() {

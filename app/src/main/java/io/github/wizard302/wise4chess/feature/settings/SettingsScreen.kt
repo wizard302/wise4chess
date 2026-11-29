@@ -29,6 +29,9 @@ import io.github.wizard302.wise4chess.R
 import io.github.wizard302.wise4chess.core.ui.R as UiR
 import io.github.wizard302.wise4chess.feature.analysis.LineCountChips
 import io.github.wizard302.wise4chess.settings.AppSettings
+import io.github.wizard302.wise4chess.settings.ReviewSpeed
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.FilterChip
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,6 +72,33 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onClo
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 LineCountChips(settings.analysisLines) { onChange(settings.copy(analysisLines = it)) }
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(stringResource(R.string.review_speed), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.review_speed_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (speed in ReviewSpeed.entries) {
+                        FilterChip(
+                            selected = settings.reviewSpeed == speed,
+                            onClick = { onChange(settings.copy(reviewSpeed = speed)) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        when (speed) {
+                                            ReviewSpeed.FAST -> R.string.review_speed_fast
+                                            ReviewSpeed.NORMAL -> R.string.review_speed_normal
+                                            ReviewSpeed.DEEP -> R.string.review_speed_deep
+                                        },
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
             }
         }
     }

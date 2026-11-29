@@ -1,5 +1,6 @@
 package io.github.wizard302.wise4chess.feature.analysis
 
+import io.github.wizard302.wise4chess.core.chess.CommentCommands
 import io.github.wizard302.wise4chess.core.chess.Game
 import io.github.wizard302.wise4chess.core.chess.GameNode
 import io.github.wizard302.wise4chess.core.chess.Move
@@ -30,7 +31,8 @@ internal val MOVE_GLYPHS = mapOf(1 to "!", 2 to "?", 3 to "!!", 4 to "??", 5 to 
 /** Lays the whole tree of [game] out as paragraphs, the way a book prints a game with variations. */
 fun moveListRows(game: Game): List<MoveListRow> {
     val builder = RowBuilder()
-    if (game.root.comment.isNotEmpty()) builder.items.add(MoveListItem.Comment(game.root.comment))
+    val gameComment = CommentCommands.text(game.root.comment)
+    if (gameComment.isNotEmpty()) builder.items.add(MoveListItem.Comment(gameComment))
     builder.continueFrom(game.root, depth = 0, forceNumber = true)
     builder.flush()
     return builder.rows
@@ -58,12 +60,12 @@ private class RowBuilder {
         while (true) {
             val main = node.mainChild ?: return
             add(main, force)
-            force = main.comment.isNotEmpty()
+            force = CommentCommands.text(main.comment).isNotEmpty()
             if (node.children.size > 1) {
                 for (variation in node.children.drop(1)) {
                     startRow(depth + 1)
                     add(variation, forceNumber = true)
-                    continueFrom(variation, depth + 1, variation.comment.isNotEmpty())
+                    continueFrom(variation, depth + 1, CommentCommands.text(variation.comment).isNotEmpty())
                 }
                 startRow(depth)
                 force = true
@@ -82,7 +84,9 @@ private class RowBuilder {
         }
         val glyphs = node.nags.mapNotNull { MOVE_GLYPHS[it] }.joinToString("")
         items.add(MoveListItem.MoveItem(node, number, node.san + glyphs))
-        if (node.comment.isNotEmpty()) items.add(MoveListItem.Comment(node.comment))
+        // Commands such as [%eval …] are data for programs, not part of the comment.
+        val comment = CommentCommands.text(node.comment)
+        if (comment.isNotEmpty()) items.add(MoveListItem.Comment(comment))
     }
 }
 

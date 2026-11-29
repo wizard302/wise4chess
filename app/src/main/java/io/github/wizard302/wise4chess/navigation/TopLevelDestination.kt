@@ -35,8 +35,9 @@ data class GameRoute(
 @Serializable
 data class EditorRoute(val fen: String? = null)
 
-/** The analysis board, showing what the analysis store holds. */
-@Serializable data object AnalysisBoardRoute
+/** The analysis board, showing what the analysis store holds; with [review] it reviews the game at once. */
+@Serializable
+data class AnalysisBoardRoute(val review: Boolean = false)
 
 @Serializable data object SettingsRoute
 
