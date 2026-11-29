@@ -31,7 +31,12 @@ data class GameRoute(
     val resume: Boolean = false,
 )
 
-@Serializable data object EditorRoute
+/** The position editor, starting from [fen] or the usual position. */
+@Serializable
+data class EditorRoute(val fen: String? = null)
+
+/** The analysis board, showing what the analysis store holds. */
+@Serializable data object AnalysisBoardRoute
 
 @Serializable data object SettingsRoute
 

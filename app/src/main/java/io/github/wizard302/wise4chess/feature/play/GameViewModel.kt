@@ -578,6 +578,27 @@ class GameViewModel(
         }
     }
 
+    /**
+     * The game as played, for the analysis board: the moves, the result and who played.
+     * [humanName] names the person in a game against the computer.
+     */
+    fun gameForAnalysis(humanName: String): Game {
+        val copy = Game(game.startPosition, game.chess960)
+        var node = copy.root
+        for (played in live.pathFromRoot()) node = node.addMove(played.move!!)
+        copy.tags["Event"] = "Wise4Chess"
+        copy.tags["Date"] = java.time.LocalDate.now().toString().replace('-', '.')
+        val bot = setup.bot
+        if (bot != null) {
+            val engineName = engine?.name ?: bot.engine.displayName
+            val computer = if (bot.elo != null) "$engineName (${bot.elo})" else engineName
+            copy.tags["White"] = if (bot.humanSide == Side.WHITE) humanName else computer
+            copy.tags["Black"] = if (bot.humanSide == Side.BLACK) humanName else computer
+        }
+        copy.result = end?.result ?: GameResult.UNKNOWN
+        return copy
+    }
+
     /** The app went to the background: nobody can see the clock, so it stops. */
     fun pauseClock() {
         if (clockSide == null) return

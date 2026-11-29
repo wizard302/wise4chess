@@ -83,8 +83,11 @@ data class EditorUiState(
     }
 }
 
-class EditorViewModel : ViewModel() {
-    private val mutableState = MutableStateFlow(fromPosition(Position.START, EditorTool.Move, Side.WHITE))
+/** @param initialFen the position to start from; the usual one if null or not valid. */
+class EditorViewModel(initialFen: String? = null) : ViewModel() {
+    private val mutableState = MutableStateFlow(
+        fromPosition(initialFen?.let { Position.fromFenOrNull(it) } ?: Position.START, EditorTool.Move, Side.WHITE),
+    )
     val state: StateFlow<EditorUiState> = mutableState
 
     private fun fromPosition(position: Position, tool: EditorTool, orientation: Side): EditorUiState {

@@ -9,6 +9,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -26,7 +27,17 @@ import androidx.navigation.toRoute
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.wizard302.wise4chess.Wise4ChessApplication
+import io.github.wizard302.wise4chess.Incoming
+import io.github.wizard302.wise4chess.R
+import io.github.wizard302.wise4chess.core.chess.Game
+import io.github.wizard302.wise4chess.core.chess.Position
+import io.github.wizard302.wise4chess.data.SavedAnalysis
+import io.github.wizard302.wise4chess.feature.analysis.AnalysisHomeScreen
+import io.github.wizard302.wise4chess.feature.analysis.AnalysisHomeViewModel
 import io.github.wizard302.wise4chess.feature.analysis.AnalysisScreen
+import io.github.wizard302.wise4chess.feature.analysis.AnalysisViewModel
+import io.github.wizard302.wise4chess.feature.analysis.isChess960
+import io.github.wizard302.wise4chess.feature.editor.EditorViewModel
 import io.github.wizard302.wise4chess.feature.learn.LearnScreen
 import io.github.wizard302.wise4chess.feature.more.MoreScreen
 import io.github.wizard302.wise4chess.feature.editor.EditorScreen
@@ -40,6 +51,7 @@ import io.github.wizard302.wise4chess.feature.play.PlayScreen
 import io.github.wizard302.wise4chess.feature.play.TimeControl
 import io.github.wizard302.wise4chess.feature.puzzles.PuzzlesScreen
 import io.github.wizard302.wise4chess.feature.settings.SettingsScreen
+import io.github.wizard302.wise4chess.navigation.AnalysisBoardRoute
 import io.github.wizard302.wise4chess.navigation.AnalysisRoute
 import io.github.wizard302.wise4chess.navigation.EditorRoute
 import io.github.wizard302.wise4chess.navigation.GameRoute
@@ -67,7 +79,7 @@ fun Wise4ChessApp() {
 
     fun startGame(setup: GameSetup) {
         navController.navigate(
-            GameRoute(
+            route = GameRoute(
                 fen = setup.startFen,
                 chess960 = setup.chess960,
                 minutes = setup.timeControl?.minutes ?: 0,
@@ -78,7 +90,36 @@ fun Wise4ChessApp() {
                 botElo = setup.bot?.elo ?: 0,
                 botEngine = (setup.bot?.engine ?: BotEngine.STOCKFISH).name,
             ),
-        )
+        ) {
+            // One game at a time: a game started from the analysis of an earlier one replaces both.
+            popUpTo<GameRoute> { inclusive = true }
+        }
+    }
+
+    /** Shows the analysis board with what the analysis store holds, replacing a board already open. */
+    fun openAnalysisBoard() {
+        navController.navigate(AnalysisBoardRoute) {
+            popUpTo<AnalysisBoardRoute> { inclusive = true }
+        }
+    }
+
+    /** Opens [fen] on the analysis board, from the position editor. */
+    fun analysePosition(fen: String) {
+        val position = Position.fromFenOrNull(fen) ?: return
+        container.savedAnalysis.save(SavedAnalysis.of(Game(position, isChess960(position))))
+        navController.popBackStack() // the editor
+        openAnalysisBoard()
+    }
+
+    // Something shared with the app or opened with it: the Analysis section takes it from here.
+    val incoming by container.incoming.collectAsStateWithLifecycle()
+    LaunchedEffect(incoming) {
+        if (incoming != null) {
+            navController.navigate(AnalysisRoute) {
+                popUpTo(navController.graph.findStartDestination().id)
+                launchSingleTop = true
+            }
+        }
     }
 
     CompositionLocalProvider(LocalAppSettings provides settings) {
@@ -120,12 +161,45 @@ fun Wise4ChessApp() {
                         savedGame = savedGame,
                         onResume = { navController.navigate(GameRoute(resume = true)) },
                         onStartGame = ::startGame,
-                        onOpenEditor = { navController.navigate(EditorRoute) },
+                        onOpenEditor = { navController.navigate(EditorRoute()) },
                     )
                 }
                 composable<PuzzlesRoute> { PuzzlesScreen() }
                 composable<LearnRoute> { LearnScreen() }
-                composable<AnalysisRoute> { AnalysisScreen() }
+                composable<AnalysisRoute> {
+                    val viewModel = viewModel { AnalysisHomeViewModel(container.savedAnalysis, container::openDocument) }
+                    LaunchedEffect(incoming) {
+                        when (val received = incoming) {
+                            is Incoming.Text -> viewModel.openText(received.text)
+                            is Incoming.Document -> viewModel.openDocument(received.uri)
+                            null -> return@LaunchedEffect
+                        }
+                        container.incoming.value = null
+                    }
+                    AnalysisHomeScreen(
+                        viewModel = viewModel,
+                        onOpenBoard = ::openAnalysisBoard,
+                        onOpenEditor = { navController.navigate(EditorRoute()) },
+                    )
+                }
+                composable<AnalysisBoardRoute> {
+                    val viewModel = viewModel {
+                        AnalysisViewModel(
+                            launchEngine = container.launchStockfish,
+                            openings = { container.openings.await() },
+                            store = container.savedAnalysis,
+                            restored = container.savedAnalysis.current.value,
+                            threads = container.analysisThreads,
+                        )
+                    }
+                    AnalysisScreen(
+                        viewModel = viewModel,
+                        onSettingsChange = { changed -> scope.launch { settingsRepository.update(changed) } },
+                        onClose = { navController.popBackStack() },
+                        onEditPosition = { fen -> navController.navigate(EditorRoute(fen)) },
+                        onPlay = ::startGame,
+                    )
+                }
                 composable<MoreRoute> { MoreScreen(onOpenSettings = { navController.navigate(SettingsRoute) }) }
 
                 composable<GameRoute> { entry ->
@@ -176,12 +250,25 @@ fun Wise4ChessApp() {
                             restored = saved,
                         )
                     }
-                    GameScreen(viewModel, onClose = { navController.popBackStack() })
+                    val you = stringResource(R.string.player_you)
+                    GameScreen(
+                        viewModel,
+                        onClose = { navController.popBackStack() },
+                        onAnalyse = {
+                            val game = viewModel.gameForAnalysis(you)
+                            val whiteAtBottom = viewModel.state.value.orientation == Side.WHITE
+                            container.savedAnalysis.save(SavedAnalysis.of(game, game.lastNode, whiteAtBottom))
+                            openAnalysisBoard()
+                        },
+                    )
                 }
-                composable<EditorRoute> {
+                composable<EditorRoute> { entry ->
+                    val route = entry.toRoute<EditorRoute>()
                     EditorScreen(
                         onClose = { navController.popBackStack() },
                         onPlay = ::startGame,
+                        viewModel = viewModel { EditorViewModel(route.fen) },
+                        onAnalyse = ::analysePosition,
                     )
                 }
                 composable<SettingsRoute> {

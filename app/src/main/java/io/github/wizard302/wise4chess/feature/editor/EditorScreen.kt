@@ -72,7 +72,12 @@ private val PALETTE = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun EditorScreen(onClose: () -> Unit, onPlay: (GameSetup) -> Unit, viewModel: EditorViewModel = viewModel()) {
+fun EditorScreen(
+    onClose: () -> Unit,
+    onPlay: (GameSetup) -> Unit,
+    viewModel: EditorViewModel = viewModel(),
+    onAnalyse: (fen: String) -> Unit = {},
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
@@ -193,6 +198,14 @@ fun EditorScreen(onClose: () -> Unit, onPlay: (GameSetup) -> Unit, viewModel: Ed
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
+                }
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = { onAnalyse(state.fen) },
+                    enabled = state.position != null,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    Text(stringResource(R.string.editor_analyse))
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.editor_play_from_here), style = MaterialTheme.typography.labelLarge)

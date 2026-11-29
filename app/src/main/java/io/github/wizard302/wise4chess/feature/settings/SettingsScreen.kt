@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.wizard302.wise4chess.R
 import io.github.wizard302.wise4chess.core.ui.R as UiR
+import io.github.wizard302.wise4chess.feature.analysis.LineCountChips
 import io.github.wizard302.wise4chess.settings.AppSettings
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +60,16 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onClo
                 checked = settings.showEvaluation,
                 onChange = { onChange(settings.copy(showEvaluation = it)) },
             )
+            SectionTitle(stringResource(R.string.settings_analysis))
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(stringResource(R.string.analysis_lines), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.analysis_lines_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LineCountChips(settings.analysisLines) { onChange(settings.copy(analysisLines = it)) }
+            }
         }
     }
 }

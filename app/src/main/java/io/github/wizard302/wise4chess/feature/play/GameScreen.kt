@@ -29,7 +29,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -46,17 +45,17 @@ import io.github.wizard302.wise4chess.core.chess.GameResult
 import io.github.wizard302.wise4chess.core.chess.Side
 import io.github.wizard302.wise4chess.core.ui.R as UiR
 import io.github.wizard302.wise4chess.core.engine.Score
-import io.github.wizard302.wise4chess.core.ui.board.BoardArrow
 import io.github.wizard302.wise4chess.core.ui.board.ChessBoard
 import io.github.wizard302.wise4chess.core.ui.board.EvalBar
 import io.github.wizard302.wise4chess.core.ui.board.whiteShare
 import io.github.wizard302.wise4chess.settings.LocalAppSettings
+import io.github.wizard302.wise4chess.ui.engineArrows
 
 private enum class Prompt { RESIGN, DRAW }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GameScreen(viewModel: GameViewModel, onClose: () -> Unit) {
+fun GameScreen(viewModel: GameViewModel, onClose: () -> Unit, onAnalyse: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -164,11 +163,7 @@ fun GameScreen(viewModel: GameViewModel, onClose: () -> Unit) {
             )
             Spacer(Modifier.weight(1f))
             bar(top, upsideDown = state.faceToFace)
-            val arrows = remember(state.hints) {
-                state.hints.mapIndexed { index, hint ->
-                    BoardArrow(hint.move.from, hint.move.to, HINT_COLORS[index.coerceAtMost(2)], HINT_WIDTHS[index.coerceAtMost(2)])
-                }.asReversed() // the best move is drawn last, on top of the others
-            }
+            val arrows = remember(state.hints) { engineArrows(state.hints.map { it.move }) }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 // The evaluation bar takes a sliver of the width; the board stays square.
                 val barWidth = if (state.evaluationShown) 12.dp else 0.dp
@@ -239,9 +234,15 @@ fun GameScreen(viewModel: GameViewModel, onClose: () -> Unit) {
                         Modifier.weight(1f),
                     )
                 } else {
+                    if (onAnalyse != null) {
+                        ControlButton(
+                            UiR.drawable.ic_analytics, stringResource(R.string.action_analyse), onAnalyse,
+                            Modifier.weight(1f),
+                        )
+                    }
                     ControlButton(
                         UiR.drawable.ic_restart_alt, stringResource(R.string.new_game), viewModel::newGame,
-                        Modifier.weight(2f),
+                        Modifier.weight(if (onAnalyse != null) 1f else 2f),
                     )
                 }
             }
@@ -261,7 +262,15 @@ fun GameScreen(viewModel: GameViewModel, onClose: () -> Unit) {
                 }) { Text(stringResource(R.string.action_rematch)) }
             },
             dismissButton = {
-                TextButton(onClick = { announced = end }) { Text(stringResource(R.string.action_close)) }
+                Row {
+                    if (onAnalyse != null) {
+                        TextButton(onClick = {
+                            announced = end
+                            onAnalyse()
+                        }) { Text(stringResource(R.string.action_analyse)) }
+                    }
+                    TextButton(onClick = { announced = end }) { Text(stringResource(R.string.action_close)) }
+                }
             },
         )
     }
@@ -303,10 +312,6 @@ fun GameScreen(viewModel: GameViewModel, onClose: () -> Unit) {
         null -> {}
     }
 }
-
-/** Best suggestion in green, the alternatives quieter and thinner. */
-private val HINT_COLORS = listOf(Color(0xD92E9E48), Color(0xB33D7FC4), Color(0x8C3D7FC4))
-private val HINT_WIDTHS = listOf(0.18f, 0.13f, 0.1f)
 
 /** "+0.3" in pawns from White's side, or "#3" for a mate in three ("#-3" when Black mates). */
 fun formatScore(score: Score): String = when (score) {

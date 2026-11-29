@@ -87,7 +87,7 @@ class ScreenRenderTest {
     @Test
     fun gameOverDialog() {
         val viewModel = game(GameSetup(), "f3", "e5", "g4", "Qh4#")
-        render("game_over") { GameScreen(viewModel, onClose = {}) }
+        render("game_over") { GameScreen(viewModel, onClose = {}, onAnalyse = {}) }
     }
 
     @Test

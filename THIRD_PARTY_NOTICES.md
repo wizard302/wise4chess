@@ -29,12 +29,14 @@ work for this project.
 | "Simple mirrored piece square features" patch by sscg13, which lets Stockfish use a small network (`engines/stockfish/patches/lite`) | <https://github.com/lichess-org/stockfish-web/tree/main/patches/sf_19_smallnet> | GPL-3.0-or-later |
 | CuckooChess chess engine by Peter Österlund, with the UCI control code from DroidFish (`engines/cuckoo`, see its README) | <https://github.com/peterosterlund2/droidfish> | GPL-3.0-or-later |
 | Evaluation network `nn-61e7af4bb97d.nnue` (`engines/stockfish/nets`), embedded in the engine binary | <https://tests.stockfishchess.org/nns> | CC0-1.0 |
+| Chess opening names by the Lichess contributors (`app/src/main/assets/openings.tsv`, made by `tools/openings/fetch.py` from commit `48a8c0e`) | <https://github.com/lichess-org/chess-openings> | CC0-1.0 |
 
 ## Development tools (not shipped in the app)
 
 | Component | Source | License |
 |---|---|---|
 | JUnit 4 | <https://junit.org/junit4/> | EPL-1.0 |
+| kotlinx.coroutines test | <https://github.com/Kotlin/kotlinx.coroutines> | Apache-2.0 |
 | Robolectric | <https://github.com/robolectric/robolectric> | MIT |
 | Roborazzi | <https://github.com/takahirom/roborazzi> | Apache-2.0 |
 | python-chess (generates reference data for the tests) | <https://github.com/niklasf/python-chess> | GPL-3.0-or-later |

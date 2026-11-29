@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,10 @@ data class AppSettings(
     val dragPieces: Boolean = true,
     /** A bar beside the board shows the engine's evaluation during a game. */
     val showEvaluation: Boolean = false,
+    /** The engine runs on the analysis board. */
+    val analysisEngine: Boolean = true,
+    /** How many lines the engine shows on the analysis board, 1 to 5. */
+    val analysisLines: Int = 3,
 )
 
 /** The current settings for any composable that needs them. */
@@ -37,6 +42,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             AppSettings(
                 dragPieces = preferences[DRAG_PIECES] ?: true,
                 showEvaluation = preferences[SHOW_EVALUATION] ?: false,
+                analysisEngine = preferences[ANALYSIS_ENGINE] ?: true,
+                analysisLines = (preferences[ANALYSIS_LINES] ?: 3).coerceIn(1, 5),
             )
         }
 
@@ -44,11 +51,15 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit {
             it[DRAG_PIECES] = settings.dragPieces
             it[SHOW_EVALUATION] = settings.showEvaluation
+            it[ANALYSIS_ENGINE] = settings.analysisEngine
+            it[ANALYSIS_LINES] = settings.analysisLines
         }
     }
 
     private companion object {
         val DRAG_PIECES = booleanPreferencesKey("drag_pieces")
         val SHOW_EVALUATION = booleanPreferencesKey("show_evaluation")
+        val ANALYSIS_ENGINE = booleanPreferencesKey("analysis_engine")
+        val ANALYSIS_LINES = intPreferencesKey("analysis_lines")
     }
 }
